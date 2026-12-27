@@ -154,6 +154,14 @@ Finished files are kept in `node_modules/.cache/squeezekit/dist`, and in the cac
 
 Everything happens on your computer. `scan` only asks the servers that the page itself uses, and `dist` asks none.
 
+## Roadmap
+
+Ideas for the next versions. They have no dates yet, and the order can change. If you need one of them, or something else, please [open an issue](https://github.com/squeezekit/squeezekit/issues).
+
+- **A budget for `scan`.** Stop a build on your server when a page gets too large.
+- **Pages that scripts create.** Open them in a real browser, so that `scan` also finds what scripts load.
+- **Tests with real projects** of Hugo, Angular, Gatsby and Docusaurus. We tried `dist` with Astro, Eleventy, Next.js, Nuxt and SvelteKit so far.
+
 ## Contributing
 
 Bug reports and pull requests are welcome. See [CONTRIBUTING.md](CONTRIBUTING.md).
