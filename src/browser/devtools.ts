@@ -1,6 +1,6 @@
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process'
 import { existsSync, mkdtempSync, readlinkSync, rmSync } from 'node:fs'
-import { homedir, tmpdir } from 'node:os'
+import { homedir, tmpdir, userInfo } from 'node:os'
 import path from 'node:path'
 import type { Readable, Writable } from 'node:stream'
 import { USER_AGENT } from '../load.ts'
@@ -65,6 +65,16 @@ export const flagsFor = (profile: string, sandbox: boolean): string[] => [
   `--user-data-dir=${profile}`,
   ...(sandbox ? [] : ['--no-sandbox']),
 ]
+
+/**
+ * macOS looks for the keychain in the folder that `HOME` names. When a script sets another one, Edge
+ * opens a window that says "Keychain Not Found". The profile is a new one anyway.
+ */
+export const environmentFor = (
+  platform: NodeJS.Platform = process.platform,
+  env = process.env,
+  home = (): string => userInfo().homedir,
+): NodeJS.ProcessEnv => (platform === 'darwin' ? { ...env, HOME: home() } : env)
 
 /** Browsers from the snap store cannot see the normal folder for temporary files. */
 export function folderFor(file: string, home = homedir(), exists = existsSync): string {
@@ -144,6 +154,7 @@ export async function startBrowser(
   const profile = mkdtempSync(path.join(folderFor(file), 'squeezekit-browser-'))
   const windows = process.platform === 'win32'
   const child = spawn(file, flagsFor(profile, sandbox), {
+    env: environmentFor(),
     stdio: ['ignore', 'ignore', 'pipe', 'pipe', 'pipe'],
     // With a process group of its own, everything that the browser starts can end together.
     detached: !windows,

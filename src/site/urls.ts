@@ -2,13 +2,24 @@ import path from 'node:path'
 import { urlsIn } from '@squeezekit/core'
 import { encodeName } from './folder.ts'
 
-const ABSOLUTE = /\s(?:src|href)\s*=\s*["']?(\/[^\s"'>]+)/gi
+const WRITTEN = /\s(?:src|href)\s*=\s*["']?([^\s"'>]+)/gi
+const START = /<base\b[^>]*?\shref\s*=\s*["']?(\/(?!\/)[^\s"'>]*)/i
 
 const decode = (url: string): string => {
   try {
     return decodeURIComponent(url)
   } catch {
     return url
+  }
+}
+
+/** The URLs in a page that say where it is on the server. */
+function* absoluteIn(html: string): Generator<string> {
+  // Angular writes relative URLs, and says in `<base>` where they start.
+  const start = START.exec(html)?.[1]?.replace(/[^/]*$/, '')
+  for (const [, url = ''] of html.matchAll(WRITTEN)) {
+    if (url.startsWith('/')) yield url
+    else if (start && !/^(?:[a-z][a-z\d+.-]*:|#|\?)/i.test(url)) yield path.posix.join(start, url)
   }
 }
 
@@ -20,9 +31,16 @@ export function findBase(
   texts: Iterable<{ name: string; text: string }>,
   files: ReadonlySet<string>,
 ): string {
+  const lists = Array.from(texts, ({ name, text }) =>
+    name.endsWith('.css') ? urlsIn(text) : [...absoluteIn(text)],
+  )
+  return baseOf(lists, files)
+}
+
+/** The same for lists of URLs. Each list counts a URL only once. */
+export function baseOf(lists: Iterable<Iterable<string>>, files: ReadonlySet<string>): string {
   const votes = new Map<string, number>()
-  for (const { name, text } of texts) {
-    const urls = name.endsWith('.css') ? urlsIn(text) : Array.from(text.matchAll(ABSOLUTE), ([, url]) => url!)
+  for (const urls of lists) {
     for (const url of new Set(urls)) {
       if (!/^\/[^/]/.test(url)) continue
       const parts = decode(url.replace(/[?#].*$/, ''))

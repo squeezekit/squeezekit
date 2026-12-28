@@ -12,7 +12,7 @@ import { addressOf, scan, type Scan, type ScannedFile } from '../src/scan.ts'
 import { tryImage, widthFor } from '../src/try.ts'
 import { each } from '../src/work.ts'
 import { ground, png } from './drawing.ts'
-import { font, video, wav } from './media.ts'
+import { clearVideo, font, video, wav } from './media.ts'
 import { serve, type Files, type Site } from './server.ts'
 
 const sites: Site[] = []
@@ -156,21 +156,23 @@ describe('what it could save', () => {
   })
 
   it('measures sounds, and a part of videos', async () => {
-    const [sound, film] = [wav(2), video(640, 360, 3)]
+    const [sound, film, logo] = [wav(2), video(640, 360, 3), clearVideo(320, 180)]
     const result = await scanned({
       '/': html(
-        '<video autoplay muted src="/a.mp4"></video><audio src="/b.wav"></audio><audio src="/c.webm"></audio>',
+        '<video autoplay muted src="/a.mp4"></video><audio src="/b.wav"></audio><audio src="/c.webm"></audio><video autoplay muted src="/d.webm"></video>',
       ),
       // Many servers send every WebM file as a video.
       '/c.webm': (_, response) => void response.writeHead(200, { 'content-type': 'video/webm' }).end(sound),
       '/a.mp4': film,
       '/b.wav': sound,
+      '/d.webm': (_, response) => void response.writeHead(200, { 'content-type': 'video/webm' }).end(logo),
     })
     expect(at(result, '/a.mp4')).toMatchObject({ kind: 'videos', about: '3 seconds to AV1', estimate: true })
     expect(at(result, '/a.mp4').after).toBeLessThan(film.length / 2)
     expect(at(result, '/b.wav')).toMatchObject({ kind: 'sounds', about: 'to Opus', later: true })
     expect(at(result, '/b.wav').after).toBeLessThan(sound.length / 4)
     expect(at(result, '/c.webm')).toMatchObject({ kind: 'sounds', about: 'to Opus' })
+    expect(at(result, '/d.webm')).toMatchObject({ kind: 'videos', about: '1 second to VP9', estimate: true })
   })
 })
 

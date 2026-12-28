@@ -27,8 +27,19 @@ const FORMATS: Record<string, string> = {
   mp3: 'MP3',
   woff2: 'WOFF2',
 }
-/** Where an MP4 file names its codec. New files have this at the start. */
+/** How MP4 and WebM files name the codec of a video. HEVC and VP9 are for transparent ones. */
+const CODECS: Record<string, string> = { av01: 'AV1', hvc1: 'HEVC', V_VP9: 'VP9' }
+/** New files have the name of the codec at the start. */
 const HEADER = 65_536
+
+function formatOf(extension: string, content: Uint8Array): string {
+  if (extension === 'mp4' || extension === 'webm') {
+    const header = Buffer.from(content.subarray(0, HEADER))
+    const codec = Object.keys(CODECS).find((name) => header.includes(name))
+    if (codec) return CODECS[codec]!
+  }
+  return FORMATS[extension] ?? 'H.264'
+}
 
 const LINKED = /^(.+)\.k([\da-f]{10})(-[\w.-]+)?\.(\w+)$/
 
@@ -68,8 +79,7 @@ export class NewFiles {
     const isTaken = (name: string): boolean =>
       this.#existing.has(name) || (this.#files.get(name)?.hash ?? hash) !== hash
     const name = isSized && !isTaken(short) ? short : long
-    const isAv1 = Buffer.from(content.subarray(0, HEADER)).includes('av01')
-    const format = FORMATS[extension] ?? (isAv1 ? 'AV1' : 'H.264')
+    const format = formatOf(extension, content)
     const bytes = content.length
     this.#files.set(name, { name, original, format, bytes, hash, content: source ?? { file: from } })
     this.#known.set(from, name)

@@ -52,6 +52,7 @@ Run `npm run check` and `npm test` before you say that something is done. Tests 
 | `page.ts`      | Finds what can change in a page, and which framework takes it over    |
 | `layout.ts`    | Finds out whether CSS allows a `<picture>` around an image            |
 | `plugins.ts`   | Runs the Vite plugins on the site                                     |
+| `worker.ts`    | Recognizes service workers, and updates the list of Angular           |
 | `new-files.ts` | Names new files                                                       |
 | `write.ts`     | Writes the changes, also to compressed copies                         |
 | `cache.ts`     | Where finished files are, and which ones must not be compressed again |
@@ -81,14 +82,21 @@ Run `npm run check` and `npm test` before you say that something is done. Tests 
 - Google Fonts sends WOFF2 only to browsers that it knows, so the `User-Agent` looks like one.
 - AVIF starts at quality 55, and not at 50 as the documentation of the images plugin says for `encode`. With 50, the prediction is up to 40% too small.
 - Many servers send every WebM file as a video, also when it only has sound. `<audio>` decides.
-- React and Svelte keep a `src` that is different from what they expect, but not another element. Vue writes the original `src` again, so the visitor would load both files. We tried this with Next.js 16, Nuxt 4, SvelteKit 3 and Astro 7 in a browser. The other frameworks are only recognized by their marks in the HTML.
+- React and Svelte keep a `src` that is different from what they expect, but not another element. Vue writes the original `src` again, so the visitor would load both files. Angular also writes the original back, for a fixed and for a computed `src`. We tried this with Next.js 16, Gatsby 5, Docusaurus 3, Nuxt 4, SvelteKit 3, Angular 22 and Astro 7 in a browser. The other frameworks are only recognized by their marks in the HTML.
 - React preloads images again by the name in its data: `:HL["/a.png","image"]`. Those have to keep their name. `next/image` does the same with images that are not lazy, and React with all fonts.
 - The hash in the name of a stylesheet does not change when `dist` changes its content. Browsers can keep the old one for a year, so images keep stable names, and `@font-face` keeps the original as its last source.
+- React does not look at `<style data-identity="gatsby-global-css">`, which is all CSS of a Gatsby site in the head of each page. When only the stylesheet file changes, visitors still load the original of every background and font. Other `<style>` elements in a React page belong to React.
+- The worker of Angular compares each file with the SHA-1 in `ngsw.json`. One wrong hash, and it stops to work offline and keeps returning visitors on the old version. `worker.ts` updates the list, and puts new files into the group of their original.
+- Workbox only uses its `revision` as a name in the cache, so a file with the same name can change. A new name would be missing without a network. `@font-face` still has the original as its last source, so fonts can change.
+- The scripts of a service worker name fonts and images, but do not load them early. `WORKER` knows them by their file names.
+- A server of Angular has parts of the stylesheets, and their hashes, in `../server/*.mjs`. With another stylesheet, browsers block it. That is why `hasAngularServer()` leaves all CSS and pages alone.
+- Angular writes relative URLs and a `<base href>`. Without the base, `findBase()` would change the stylesheet and not the page.
 - An `<img>` without a width is as wide as its file. With `srcset`, `sizes` decides about this, and `sizes="auto"` needs both dimensions. That is why `page.ts` adds `sizes` in these cases.
 - The plugins see all files as `/link/<name>.k<id><extension>`. The `id` is made from the path, so that the cache works in the next build. `Links.replace()` puts the original URL back.
 - A Vite build runs in the background, but only with an empty script. `plugins.ts` calls the hooks for HTML and CSS itself. Rolldown warns when plugins need long, which is normal here, so `bundlerTimings` is off.
 - The browser and the scan talk through a pipe. A port would let every program on the computer control the browser. The browser also ends when the pipe closes, which helps when somebody kills the scan.
 - Edge signs in with the Microsoft account of the computer, also in a new profile. `--disable-features=msImplicitSignin` stops that. Look at `--log-net-log` when you change the flags.
+- macOS looks for the keychain in `HOME`. While a script had set another `HOME`, windows with "Keychain Not Found" came up on the screen of the user, although Edge ran with `--headless` and `--use-mock-keychain`. `environmentFor()` gives browsers the real one. Never set `HOME` for a script that starts a browser, and do not try this out.
 - A stopped browser leaves a second folder behind, next to its profile. `socketFolderOf()` finds it.
 - Without `Browser.setDownloadBehavior`, a page can put files into the folder for downloads, also without a window.
 - A paused worker does not answer before `Runtime.runIfWaitingForDebugger`. Waiting for the answer to `Network.enable` first stops a service worker forever.

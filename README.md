@@ -61,7 +61,7 @@ The files are really encoded, with the normal options of the SqueezeKit plugins:
 - **Images** become AVIF, in the width that the screen needs. Moving GIF files become WebP. SVG files are only listed.
 - **Fonts** become WOFF2 with the characters of the page and its language.
 - **Sounds** become Opus.
-- **Videos** become AV1. Only a few seconds of each are encoded, so the size is an estimate and has a `~`.
+- **Videos** become AV1, and transparent ones VP9. Only a few seconds of each are encoded, so the size is an estimate and has a `~`.
 - **Scripts, styles and HTML** are only listed. When a server sends them without compression, the report says so.
 
 A page that was built with and without `squeezeWeb()` showed how good the numbers are: images were at most 2% off, and fonts and sounds had exactly the predicted size. The video got 35% smaller than the estimate, because a build looks for the best quality for each video.
@@ -229,9 +229,9 @@ It uses the SqueezeKit plugins with their normal options.
 - **Images in HTML** become AVIF and WebP in several sizes. Pages get a `<picture>`, or only a `srcset` when your CSS has rules such as `figure > img` that need the image where it is.
 - **Backgrounds in CSS** become AVIF and WebP.
 - **Fonts** are split. Visitors first load the characters that your site uses, and others when they need them.
-- **Videos and sounds in HTML** become AV1 and Opus, with a file for other browsers.
+- **Videos and sounds in HTML** become AV1 and Opus, with a file for other browsers. Transparent videos become VP9, and HEVC for Safari.
 - **Files that scripts or links use** keep their name and their format: JPEG, PNG, MP4, MP3 and glTF models. JPEG files, videos and models are encoded again. PNG and MP3 files lose nothing.
-- **What belongs together stays right:** `<link rel="preload">`, `integrity`, hashes in a `Content-Security-Policy` of the page, and `.gz`, `.br` and `.zst` copies.
+- **What belongs together stays right:** `<link rel="preload">`, `integrity`, hashes in a `Content-Security-Policy` of the page, the list of a [service worker](#service-workers), and `.gz`, `.br` and `.zst` copies. When a script knows the hash of a stylesheet, this stylesheet stays as it is.
 
 New files are next to the original and have `.sq-` in their name. The originals stay, because old links and other sites can still need them.
 
@@ -239,7 +239,7 @@ It works on the result of a build, and never on your sources: a JPEG in the fold
 
 ### Frameworks
 
-Some frameworks send finished HTML and then take over the page in the browser. They expect the elements that they know, so `dist` changes less there. CSS, fonts and files with the same name always get smaller.
+Some frameworks send finished HTML and then take over the page in the browser. They expect the elements that they know, so `dist` changes less there. CSS, fonts and files with the same name get smaller with all of them.
 
 | Page                                             | Images in HTML                                                                                       |
 | ------------------------------------------------ | ---------------------------------------------------------------------------------------------------- |
@@ -251,7 +251,19 @@ Some frameworks send finished HTML and then take over the page in the browser. T
 
 When you go to another page without a full load, React and Svelte load the original file, because its name is in their scripts.
 
-For a Next.js server, use `npx squeezekit dist .next/static` before you start it. The HTML is created for each visitor, so only backgrounds in CSS and files with the same name change. Fonts stay, because nothing in this folder says which characters they need.
+We tried `dist` with real projects of Angular 22, Docusaurus 3 and Gatsby 5, and compared their pages in a browser before and after. We also tried it with Astro 7, Eleventy, Next.js 16, Nuxt 4 and SvelteKit 3. The others in this table are only recognized by their HTML.
+
+These need more than the folder with the website:
+
+- **Angular:** use the folder `browser`, such as `npx squeezekit dist dist/my-app/browser`. When a server creates the pages, stylesheets and fonts stay as they are, because the server has its own copies and hashes of them. Images, videos and sounds still get smaller under their own name.
+- **A Next.js server:** use `npx squeezekit dist .next/static` before you start it. The HTML is created for each visitor, so only backgrounds in CSS and files with the same name change. Fonts stay, because nothing in this folder says which characters they need.
+
+### Service workers
+
+A service worker keeps files in the browser, so that a site also works without a network. It has a list of these files, and must know about every change.
+
+- **Angular:** `dist` updates the hashes in `ngsw.json` and adds the new files. You do not have to run `ngsw-config` again.
+- **Workbox and others**, for example in Docusaurus and Gatsby: their list is a part of a script, such as `sw.js` or `service-worker.js`, and `dist` never changes scripts. So images in this list keep their name and format, and only get smaller. Without a network, the page looks as before.
 
 ### Leave something out
 
@@ -271,7 +283,7 @@ With `--browser`, your browser can also contact its maker, like each time that y
 
 Ideas for the next versions. They have no dates yet, and the order can change. If you need one of them, or something else, please [open an issue](https://github.com/squeezekit/squeezekit/issues).
 
-- **Tests with real projects** of Hugo, Angular, Gatsby and Docusaurus. We tried `dist` with Astro, Eleventy, Next.js, Nuxt and SvelteKit so far.
+- **A test with a real Hugo project.** `dist` should treat it like the other tools for plain HTML, but we have not tried it. [Here is what we tried](#frameworks).
 
 ## Contributing
 

@@ -1,13 +1,13 @@
 import { execFile, execFileSync, spawn } from 'node:child_process'
 import { chmodSync, existsSync, mkdtempSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import type { IncomingHttpHeaders } from 'node:http'
-import { homedir, tmpdir } from 'node:os'
+import { homedir, tmpdir, userInfo } from 'node:os'
 import path from 'node:path'
 import { PassThrough } from 'node:stream'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { promisify } from 'node:util'
 import { afterEach, describe, expect, it } from 'vite-plus/test'
-import { flagsFor, folderFor, readMessages, socketFolderOf } from '../src/browser/devtools.ts'
+import { environmentFor, flagsFor, folderFor, readMessages, socketFolderOf } from '../src/browser/devtools.ts'
 import { findBrowser, type System } from '../src/browser/find.ts'
 import { NetworkLog } from '../src/browser/log.ts'
 import { USER_AGENT } from '../src/load.ts'
@@ -115,6 +115,27 @@ describe('starting a browser', () => {
     expect(flags.find((flag) => flag.startsWith('--disable-features='))).toContain('msImplicitSignin')
     expect(flags.filter((flag) => /sandbox|site-isolation|web-security/.test(flag))).toEqual([])
     expect(flagsFor('/tmp/profile', false)).toEqual([...flags, '--no-sandbox'])
+  })
+
+  it('never asks for a keychain on a Mac, also when a script has set another HOME', async () => {
+    expect(flagsFor('/tmp/profile', true)).toEqual(
+      expect.arrayContaining(['--use-mock-keychain', '--password-store=basic']),
+    )
+    const env = { HOME: '/tmp/other', PATH: '/bin' }
+    expect(environmentFor('darwin', env, () => '/Users/me')).toEqual({ HOME: '/Users/me', PATH: '/bin' })
+    expect(environmentFor('linux', env, () => '/home/me')).toBe(env)
+    if (process.platform !== 'darwin') return
+
+    // This is not a browser. It only says which folder it got.
+    const file = path.join(newFolder(), 'browser')
+    writeFileSync(file, '#!/bin/sh\necho "home is $HOME" >&2\nexit 1\n')
+    chmodSync(file, 0o755)
+    const run = promisify(execFile)(process.execPath, [cli, 'scan', 'http://127.0.0.1:9/', '--browser'], {
+      env: { ...process.env, HOME: newFolder(), SQUEEZEKIT_BROWSER: file },
+    })
+    await expect(run).rejects.toMatchObject({
+      stderr: expect.stringContaining(`It says: home is ${userInfo().homedir}`),
+    })
   })
 
   it('puts the profile where a browser from the snap store can write', () => {

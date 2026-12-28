@@ -2,6 +2,7 @@ import { parse, type DefaultTreeAdapterTypes } from 'parse5'
 import { describe, expect, it } from 'vite-plus/test'
 import { Layout, isElement, rulesIn, type HtmlElement } from '../src/site/layout.ts'
 import { Urls, findBase } from '../src/site/urls.ts'
+import { WORKER, updateWorker } from '../src/site/worker.ts'
 
 describe('URLs', () => {
   const files = new Set(['index.html', 'img/a b.png', 'img/c.png', 'blog/post.html', 'css/main.css'])
@@ -18,6 +19,19 @@ describe('URLs', () => {
     expect(findBase([{ name: 'css/main.css', text: '*{background:url(/docs/img/c.png)}' }], files)).toBe(
       '/docs/',
     )
+  })
+
+  it('finds the folder of the server in the base of a page', () => {
+    const page = (base: string, url: string): { name: string; text: string }[] => [
+      { name: 'index.html', text: `<head><base href="${base}"></head><a href="#top"></a><img src="${url}">` },
+    ]
+    expect(findBase(page('/docs/', 'img/c.png'), files)).toBe('/docs/')
+    expect(findBase(page('/docs/start.html', 'img/c.png'), files)).toBe('/docs/')
+    expect(findBase(page('/docs/blog/', '../img/c.png'), files)).toBe('/docs/')
+    expect(findBase(page('/docs/', '/img/c.png'), files)).toBe('/')
+    expect(findBase(page('/img/', 'c.png'), files)).toBe('/')
+    expect(findBase(page('./', 'img/c.png'), files)).toBe('/')
+    expect(findBase(page('/docs/', 'https://example.com/img/c.png'), files)).toBe('/')
   })
 
   it('finds files, and writes new URLs like the old ones', () => {
@@ -112,5 +126,25 @@ describe('layout', () => {
     expect(layout.limitsWidth(imageIn('<article><img></article>'))).toBe(true)
     expect(layout.limitsWidth(imageIn('<div class="wide"><img class="wide"></div>'))).toBe(false)
     expect(layout.limitsWidth(imageIn('<img style="width:50%">'))).toBe(true)
+  })
+})
+
+describe('service workers', () => {
+  it('are known by their names', () => {
+    const names = ['sw.js', 'app/service-worker.js', 'ngsw.json', 'precache-manifest.1a2b.js', 'my-sw.js']
+    expect(names.filter((name) => !WORKER.test(name))).toEqual([])
+    const others = ['swiper.js', 'nsw.js', 'answers.json', 'sw.css', 'sw/app.js', 'show.js', 'news.json']
+    expect(others.filter((name) => WORKER.test(name))).toEqual([])
+  })
+
+  it('leaves the list of Angular alone when it looks different', async () => {
+    const changes = { replaced: new Map([['a.png', 'new']]), added: [] }
+    const update = (text: string): Promise<string | undefined> =>
+      updateWorker('ngsw.json', text, new Set(['a.png']), changes)
+    for (const text of ['', 'null', '[]', '{}', '{"assetGroups":[{}],"hashTable":{}}']) {
+      expect(await update(text)).toBe(undefined)
+    }
+    const other = '{"assetGroups":[{"urls":["/b.png"]}],"hashTable":{"/b.png":"1"}}'
+    expect(await update(other)).toBe(other)
   })
 })

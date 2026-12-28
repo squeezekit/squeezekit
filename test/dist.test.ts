@@ -9,7 +9,7 @@ import { afterAll, describe, expect, it } from 'vite-plus/test'
 import { printSite } from '../src/site/print.ts'
 import { squeezeSite, type SiteOptions, type Squeezed } from '../src/site/squeeze.ts'
 import { draw, ground, png, sky } from './drawing.ts'
-import { font, glb, video, wav } from './media.ts'
+import { clearVideo, font, glb, video, wav } from './media.ts'
 
 const TMP = path.join(import.meta.dirname, '.tmp/dist')
 rmSync(TMP, { recursive: true, force: true })
@@ -208,6 +208,33 @@ describe('a page without a framework', () => {
     expect(site.names).toContain('img/a.sq-1000w.webp')
   })
 
+  it('changes a page and its stylesheet alike when the page says where it is', async () => {
+    const css = 'h1{background:url(a.png)}'
+    const site = await squeezed({
+      'index.html': html('', `<base href="/docs/"><style>${css}</style><link rel="stylesheet" href="x.css">`),
+      'x.css': css,
+      'a.png': photo,
+    })
+    // Otherwise the page still loads the original.
+    for (const name of ['index.html', 'x.css']) expect(site.text(name)).toContain('a.sq-1000w.avif')
+  })
+
+  it('leaves a stylesheet alone when a script knows its hash', async () => {
+    const css = 'h1{background:url(a.png)}'
+    const hash = createHash('sha384').update(css).digest('base64')
+    const files = {
+      'index.html': html(''),
+      'x.css': css,
+      'y.css': `${css}h2{}`,
+      'app.js': `load("x.css","sha384-${hash}")`,
+      'a.png': photo,
+    }
+    const site = await squeezed(files)
+    expect(site.text('x.css')).toBe(css)
+    expect(site.text('y.css')).toContain('image-set(')
+    expect(site.result.notes).toEqual(['Scripts check x.css with a hash, so this stylesheet stays as it is.'])
+  })
+
   it('respects the security policy of a page', async () => {
     const css = 'h1{background:url(a.png)}'
     const hash = (text: string): string => `sha256-${createHash('sha256').update(text).digest('base64')}`
@@ -265,6 +292,81 @@ describe('fonts', () => {
     expect(site.text('x.css')).toBe(css)
     expect(site.result.notes).toEqual(['Scripts load a.woff2 by name, so this font stays as it is.'])
   })
+
+  it('splits a font that only a service worker names', async () => {
+    const site = await squeezed({
+      'index.html': html('', '<link rel="stylesheet" href="x.css">'),
+      'x.css': css,
+      'a.woff2': font,
+      'sw.js': 'precache([{url:"/a.woff2",revision:null}])',
+    })
+    expect(site.text('x.css')).toMatch(/a\.sq-[\da-f]{8}\.woff2/)
+    expect(site.result.notes).toEqual([])
+  })
+})
+
+describe('service workers', () => {
+  const sha1 = (content: string | Buffer): string => createHash('sha1').update(content).digest('hex')
+
+  it('keeps the name of an image that visitors need without a network', async () => {
+    const files = {
+      'index.html': html('<img src="/a.jpg" alt=""><img src="/b.png" alt="">'),
+      'x.css': 'h1{background:url(a.jpg)}h2{background:url(b.png)}',
+      'a.jpg': jpeg,
+      'b.png': clouds,
+      'sw.js': 'precache([{url:"/a.jpg",revision:"1"}])',
+    }
+    const site = await squeezed(files)
+    expect(site.text('index.html')).toContain('<img src="/a.jpg" alt="">')
+    expect(site.text('index.html')).toContain('/b.sq-900w.avif')
+    expect(site.text('x.css')).toContain('h1{background:url(a.jpg)}')
+    expect(site.text('sw.js')).toBe(files['sw.js'])
+    expect(site.bytes('a.jpg').length).toBeLessThan(jpeg.length)
+    expect(site.result.notes).toEqual([
+      'A service worker keeps a.jpg for visits without a network, so this image only gets smaller under its own name.',
+    ])
+  })
+
+  it('tells the one of Angular which files are new', async () => {
+    const css = 'h1{background:url(a.png)}'
+    const page = html('<img src="full.jpg" alt=""><div ng-version="22.3.4"></div>', '<base href="/docs/">')
+    const files = { 'index.html': page, 'x.css': css, 'a.png': photo, 'full.jpg': jpeg, 'app.js': '1' }
+    const list = {
+      configVersion: 1,
+      index: '/docs/index.html',
+      assetGroups: [
+        { name: 'app', installMode: 'prefetch', urls: ['/docs/app.js', '/docs/index.html', '/docs/x.css'] },
+        { name: 'assets', installMode: 'lazy', urls: ['/docs/a.png', '/docs/full.jpg'] },
+      ],
+      hashTable: Object.fromEntries(
+        Object.entries(files).map(([name, content]) => [`/docs/${name}`, sha1(content)]),
+      ),
+    }
+    const site = await squeezed({ ...files, 'ngsw.json': JSON.stringify(list, undefined, 2) })
+    const now = JSON.parse(site.text('ngsw.json')) as typeof list
+    expect(site.text('x.css')).not.toBe(css)
+    expect(site.bytes('full.jpg').equals(jpeg)).toBe(false)
+    for (const [url, hash] of Object.entries(now.hashTable)) {
+      expect([url, hash]).toEqual([url, sha1(site.bytes(url.replace('/docs/', '')))])
+    }
+    // New files are as important as their originals.
+    const created = site.names.filter((name) => name.startsWith('a.sq-')).map((name) => `/docs/${name}`)
+    expect(created.length).toBeGreaterThan(1)
+    expect(now.assetGroups[0]).toEqual(list.assetGroups[0])
+    expect(now.assetGroups[1]!.urls.toSorted()).toEqual([...list.assetGroups[1]!.urls, ...created].toSorted())
+    expect(now).toMatchObject({ configVersion: 1, index: '/docs/index.html' })
+    expect(site.result.notes.filter((note) => note.includes('service worker'))).toEqual([])
+
+    const text = site.text('ngsw.json')
+    expect(await site.again()).toMatchObject({ added: 0, replaced: 0, pages: { changed: 0 } })
+    expect(site.text('ngsw.json')).toBe(text)
+  })
+
+  it('says so when it does not understand the list of Angular', async () => {
+    const site = await squeezed({ 'index.html': html(''), 'a.png': photo, 'ngsw.json': '{"version":9}' })
+    expect(site.text('ngsw.json')).toBe('{"version":9}')
+    expect(site.result.notes).toEqual([expect.stringContaining('ngsw.json is not as expected')])
+  })
 })
 
 it('makes the files of a Next.js server smaller, whose pages do not exist yet', async () => {
@@ -293,6 +395,28 @@ it('makes the files of a Next.js server smaller, whose pages do not exist yet', 
   ])
 })
 
+it('keeps the stylesheets that the server of an Angular app knows', async () => {
+  const css = '@font-face{font-family:A;src:url(media/a.woff2)}h1{background:url(media/b.png)}'
+  const folder = path.join(mkdtempSync(path.join(TMP, 'angular-')), 'browser')
+  const files = {
+    'x.css': css,
+    'index.csr.html': html('<app-root></app-root>', `<style>${css}</style>`),
+    'media/a.woff2': font,
+    'media/b.png': photo,
+    '../server/angular-app-engine-manifest.mjs': 'export default {}',
+  }
+  for (const [name, content] of Object.entries(files)) {
+    mkdirSync(path.dirname(path.join(folder, name)), { recursive: true })
+    writeFileSync(path.join(folder, name), content)
+  }
+  const result = await squeezeSite(folder, { cacheDir })
+  for (const name of ['x.css', 'index.csr.html', 'media/a.woff2'] as const) {
+    expect(readFileSync(path.join(folder, name)).equals(Buffer.from(files[name]))).toBe(true)
+  }
+  expect(result.files.map(({ name, about }) => `${name} ${about}`)).toEqual(['media/b.png same name'])
+  expect(result.notes).toEqual([expect.stringContaining('A server creates the pages of this Angular app')])
+})
+
 describe('pages that a framework takes over', () => {
   const body =
     '<div id="__next"><img src="/early.png" alt=""/><img src="/late.png" alt=""/><p style="background:url(/late.png)"></p></div>'
@@ -311,6 +435,22 @@ describe('pages that a framework takes over', () => {
     )
     expect(site.text('x.css')).toContain('image-set(')
     expect(site.result.notes[0]).toContain('React takes over 1 page')
+  })
+
+  it('changes the stylesheet that Gatsby writes into the head', async () => {
+    const css = 'h1{background:url(/a.png)}'
+    const styles = (gatsby: string, own: string): string =>
+      `<style data-href="/styles.1.css" data-identity="gatsby-global-css">${gatsby}</style><style data-gatsby-head="true">${own}</style>`
+    const site = await squeezed({
+      'index.html': html('<div id="___gatsby"><p>Hello</p></div>', styles(css, css)),
+      'styles.1.css': css,
+      'a.png': photo,
+    })
+    // Scripts load the stylesheet again on other pages, so both have to name the same files.
+    expect(site.text('index.html')).toBe(
+      html('<div id="___gatsby"><p>Hello</p></div>', styles(site.text('styles.1.css'), css)),
+    )
+    expect(site.text('styles.1.css')).toContain('/a.sq-1000w.avif')
   })
 
   it('leaves images alone that Next.js loads early', async () => {
@@ -384,6 +524,19 @@ describe('videos and sounds', () => {
     expect(about['v.mp4']).toMatch(/AV1|H\.264/)
     expect(about['s.wav']).toMatch(/^Opus/)
   })
+
+  it('keeps the transparency of videos', async () => {
+    const site = await squeezed({
+      'index.html': html('<video src="logo.webm" autoplay loop muted playsinline></video>'),
+      'logo.webm': clearVideo(320, 180),
+    })
+    // Safari needs its own file, and it has to come first.
+    expect(site.text('index.html')).toMatch(
+      /<source src="logo\.sq-[\da-f]{8}\.mp4" type="video\/quicktime; codecs=[^>]*hvc1[^>]*><source src="logo\.sq-[\da-f]{8}\.webm" type="video\/webm; codecs=[^>]*vp9/,
+    )
+    expect(missing(site, 'index.html')).toEqual([])
+    expect(site.result.files.find(({ name }) => name === 'logo.webm')?.about).toBe('VP9 and HEVC')
+  })
 })
 
 it('makes 3D models smaller under the same name', async () => {
@@ -425,6 +578,10 @@ describe('the command', () => {
   it('refuses folders that are not a finished website', async () => {
     const folder = mkdtempSync(path.join(TMP, 'project-'))
     expect(await refused('dist', folder)).toContain('There is no index.html')
+    mkdirSync(path.join(folder, 'browser'))
+    expect(await refused('dist', folder)).toContain(
+      `finished website, such as ${path.join(folder, 'browser')}`,
+    )
     writeFileSync(path.join(folder, 'index.html'), '')
     writeFileSync(path.join(folder, 'package.json'), '{}')
     expect(await refused('dist', folder)).toContain('looks like a project')

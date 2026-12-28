@@ -207,7 +207,9 @@ export async function preparePage(name: string, html: string, site: Site): Promi
       const css = at?.startTag && at.endTag && html.slice(at.startTag.endOffset, at.endTag.startOffset)
       if (!css?.trim() || (type && type !== 'text/css') || isInside(element, 'astro-island')) continue
       // React compares the text, and Angular adds the original again when it does not find it.
-      if (owner === 'react' || attributeOf(element, 'ng-app-id') !== undefined) continue
+      // Gatsby writes its stylesheet into the head, where React does not look.
+      const isGatsby = attributeOf(element, 'data-identity') === 'gatsby-global-css'
+      if ((owner === 'react' && !isGatsby) || attributeOf(element, 'ng-app-id') !== undefined) continue
       output.update(
         at!.startTag!.endOffset,
         at!.endTag!.startOffset,

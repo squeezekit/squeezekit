@@ -39,6 +39,32 @@ export function video(width: number, height: number, seconds = 1): Buffer {
   })
 }
 
+/** The same with a hole in the middle, where the page is visible. */
+export function clearVideo(width: number, height: number, seconds = 1): Buffer {
+  const picture = `gradients=speed=0.05:seed=3:n=6:type=spiral:size=${width}x${height}:rate=30`
+  const hole = "format=rgba,geq=r='r(X,Y)':g='g(X,Y)':b='b(X,Y)':a='if(lt(hypot(X-W/2,Y-H/2),H/4),0,255)'"
+  const inputs = ['-f', 'lavfi', '-i', `${picture},${hole}`]
+  // This encoder is only for tests, because it is fast.
+  const encode = ['-c:v', 'libvpx-vp9', '-crf', '4', '-b:v', '0', '-cpu-used', '8', '-pix_fmt', 'yuva420p']
+  return execFileSync(
+    'ffmpeg',
+    [
+      '-v',
+      'error',
+      ...inputs,
+      '-t',
+      String(seconds),
+      ...encode,
+      '-deadline',
+      'realtime',
+      '-f',
+      'webm',
+      'pipe:1',
+    ],
+    { maxBuffer: 1e8 },
+  )
+}
+
 /** A 3D model of one triangle with a picture on it. */
 export function glb(picture: Buffer): Buffer {
   const pad = (data: Buffer, fill: number): Buffer =>

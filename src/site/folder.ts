@@ -25,6 +25,13 @@ export async function filesIn(folder: string): Promise<Set<string>> {
   return new Set(names.toSorted())
 }
 
+/** Whether a server creates the pages of an Angular app. `folder` has its files for the browser. */
+export const hasAngularServer = (folder: string): boolean =>
+  // Apps in several languages have a folder for each one.
+  ['../server', '../../server'].some((server) =>
+    existsSync(path.join(folder, server, 'angular-app-engine-manifest.mjs')),
+  )
+
 /** The command changes files for good, so it only works on the result of a build. */
 export async function checkFolder(folder: string, typed: string): Promise<void> {
   const info = await stat(folder).catch(() => undefined)
@@ -37,9 +44,11 @@ export async function checkFolder(folder: string, typed: string): Promise<void> 
     }
   }
   const isNext = /[\\/]\.next[\\/]static$/.test(folder)
-  if (!isNext && !existsSync(path.join(folder, 'index.html'))) {
+  if (!isNext && !hasAngularServer(folder) && !existsSync(path.join(folder, 'index.html'))) {
+    // Angular puts the files for the browser one folder deeper.
+    const inside = existsSync(path.join(folder, 'browser')) ? path.join(typed, 'browser') : 'dist'
     throw new FolderError(
-      `There is no index.html in "${typed}". Give the folder with the finished website, such as dist`,
+      `There is no index.html in "${typed}". Give the folder with the finished website, such as ${inside}`,
     )
   }
 }

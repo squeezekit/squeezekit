@@ -21,7 +21,7 @@ const KINDS: [SiteKind, RegExp][] = [
   ['models', MODEL],
 ]
 /** The best format first. */
-const FORMATS = ['AVIF', 'WebP', 'AV1', 'H.264', 'Opus', 'AAC', 'MP3']
+const FORMATS = ['AVIF', 'WebP', 'AV1', 'VP9', 'HEVC', 'H.264', 'Opus', 'AAC', 'MP3']
 
 const widthOf = ({ name }: NewFile): number => Number(/\.sq-(\d+)w/.exec(name)?.[1] ?? 0)
 

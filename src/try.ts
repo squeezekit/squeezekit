@@ -1,6 +1,7 @@
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
+import { count } from '@squeezekit/core'
 import { findFfmpeg, type Ffmpeg } from '@squeezekit/core/ffmpeg'
 import { SCREEN } from '@squeezekit/core/pages'
 import { encodeTexture, inspectTexture } from '@squeezekit/core/textures'
@@ -91,12 +92,12 @@ export async function tryVideoFile(
 ): Promise<Tried | undefined> {
   const program = await ffmpeg()
   if (!program?.encoders.has('libsvtav1')) return undefined
-  const { bytes, seconds, reason } = await withFile(input, extension, (file) =>
+  const { bytes, seconds, format, reason } = await withFile(input, extension, (file) =>
     tryVideo(program, file, background),
   )
-  const length = `${seconds.toFixed(0)} seconds`
+  const length = count(Math.round(seconds), 'second')
   if (bytes >= input.length) return { bytes: input.length, about: reason ?? `${length}, already small` }
-  return { bytes, about: `${length} to AV1`, estimate: true }
+  return { bytes, about: `${length} to ${format}`, estimate: true }
 }
 
 export async function tryFontFile(input: Buffer, text: string, languages: string[]): Promise<Tried> {

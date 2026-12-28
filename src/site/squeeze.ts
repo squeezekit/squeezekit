@@ -7,13 +7,27 @@ import sharp from 'sharp'
 import { ffmpeg } from '../try.ts'
 import { CORES, each } from '../work.ts'
 import { Finished, defaultCacheDir } from './cache.ts'
-import { FONT, Links, MODEL, OURS, SOUND, VIDEO, checkFolder, filesIn, isText, readText } from './folder.ts'
+import {
+  FONT,
+  IMAGE,
+  Links,
+  MODEL,
+  OURS,
+  SOUND,
+  VIDEO,
+  checkFolder,
+  filesIn,
+  hasAngularServer,
+  isText,
+  readText,
+} from './folder.ts'
 import { Layout } from './layout.ts'
 import { NewFiles, stemOf } from './new-files.ts'
 import { PLACEHOLDER, SWAPPED, changeEarly, prepareCss, preparePage, type Page, type Style } from './page.ts'
 import { CACHED, CREATED, runPlugins, type Results } from './plugins.ts'
 import { squeezedFiles, type SqueezedFile } from './result.ts'
 import { Urls, findBase } from './urls.ts'
+import { ANGULAR_WORKER, WORKER, updateWorker } from './worker.ts'
 import { write } from './write.ts'
 
 export interface Squeezed {
@@ -52,6 +66,10 @@ const baseName = (name: string): string => path.posix.basename(name)
 const list = (names: readonly string[]): string =>
   names.length > 3 ? `${names.slice(0, 2).join(', ')} and ${names.length - 2} more` : names.join(', ')
 
+/** The hashes of a text that `integrity` and a `Content-Security-Policy` can have. */
+const hashesOf = (text: string): string[] =>
+  ['sha256', 'sha384', 'sha512'].map((algorithm) => createHash(algorithm).update(text).digest('base64'))
+
 /** Replaces the matches of a pattern one after the other. */
 async function replaceEach(
   text: string,
@@ -69,7 +87,9 @@ async function replaceEach(
 
 /** The names of images and fonts in a text, without their folders. */
 function* namesIn(text: string): Generator<string> {
-  for (const [name] of text.matchAll(/[^\s"'`()<>\\/=,;|]+\.(?:png|jpe?g|woff2?|ttf|otf)\b/gi)) {
+  for (const [name] of text.matchAll(
+    /[^\s"'`()<>\\/=,;|]+\.(?:png|jpe?g|webp|avif|gif|woff2?|ttf|otf)\b/gi,
+  )) {
     yield name
     try {
       yield decodeURIComponent(name)
@@ -152,7 +172,7 @@ interface Input {
 interface Outcome {
   added: NewFiles['all']
   smaller: Map<string, Uint8Array>
-  /** New content of pages and stylesheets. */
+  /** New content of pages, stylesheets and the lists of service workers. */
   texts: Map<string, string>
   fonts: Map<string, number>
 }
@@ -167,6 +187,9 @@ class SiteFiles {
   readonly #sheets: { name: string; style: Style }[] = []
   readonly #pages: { name: string; page: Page }[] = []
   readonly #keptFonts = new Set<string>()
+  readonly #offlineImages = new Set<string>()
+  readonly #checkedSheets: string[] = []
+  readonly #strangeWorkers: string[] = []
   #unknownFonts = false
   readonly #warnings = new Set<string>()
   /** Sounds, videos and models that did not get smaller before. */
@@ -204,7 +227,12 @@ class SiteFiles {
     const layout = new Layout()
     // Frameworks load fonts early by the name of the original. A new file would come on top.
     const inScripts = new Set(this.#fontsInScripts())
-    const hasPages = this.#textsOf(PAGE).length > 0
+    const offline = new Set(this.#namesInWorkers())
+    const checked = this.#hashesInScripts()
+    // The server has its own copy of the pages, with parts and hashes of the original stylesheets.
+    const isAngularServer = hasAngularServer(this.#input.folder)
+    const [sheets, pages] = isAngularServer ? [[], []] : [this.#textsOf(SHEET), this.#textsOf(PAGE)]
+    const hasPages = pages.length > 0
     const site = {
       files: this.files,
       base: this.#base,
@@ -212,6 +240,10 @@ class SiteFiles {
       layout,
       accepts: (name: string): boolean => {
         if (OURS.test(name)) return false
+        if (IMAGE.test(name) && offline.has(baseName(name))) {
+          this.#offlineImages.add(name)
+          return false
+        }
         if (!FONT.test(name)) return true
         // Without pages, nobody knows the characters of the site, or which fonts load early.
         if (!hasPages) this.#unknownFonts = true
@@ -226,14 +258,18 @@ class SiteFiles {
         return about && ((about.orientation ?? 1) > 4 ? about.height : about.width)
       },
     }
-    for (const { name, text } of this.#textsOf(SHEET)) {
+    for (const { name, text } of sheets) {
       layout.add(text)
       if (OURS.test(text)) continue
+      if (hashesOf(text).some((hash) => checked.has(hash))) {
+        this.#checkedSheets.push(name)
+        continue
+      }
       const urls = new Urls(name, this.files, this.#base)
       const css = prepareCss(text, urls, site)
       this.#sheets.push({ name, style: { css, original: text, urls, write: (result) => result } })
     }
-    for (const { name, text } of this.#textsOf(PAGE)) {
+    for (const { name, text } of pages) {
       if (OURS.test(text)) continue
       for (const [, css] of text.matchAll(/<style\b[^>]*>([\s\S]*?)<\/style>/gi)) layout.add(css!)
       this.#pages.push({ name, page: await preparePage(name, text, site) })
@@ -258,10 +294,29 @@ class SiteFiles {
 
   *#fontsInScripts(): Generator<string> {
     for (const [name, text] of this.#input.texts) {
+      // These load after the page, and only when the browser keeps the site.
+      if (WORKER.test(name)) continue
       if (PAGE.test(name)) {
         for (const [script] of text.matchAll(/<script\b[\s\S]*?<\/script>/gi)) yield* namesIn(script)
       } else if (!/\.(?:css|svg)$/i.test(name)) yield* namesIn(text)
     }
+  }
+
+  /** What a service worker keeps for visits without a network. It does not know new files. */
+  *#namesInWorkers(): Generator<string> {
+    for (const [name, text] of this.#input.texts) {
+      if (WORKER.test(name) && !ANGULAR_WORKER.test(name)) yield* namesIn(text)
+    }
+  }
+
+  /** Scripts can load a stylesheet with a hash, and nobody could change it there. */
+  #hashesInScripts(): Set<string> {
+    const found = new Set<string>()
+    for (const [name, text] of this.#input.texts) {
+      if (PAGE.test(name) || SHEET.test(name)) continue
+      for (const [, hash] of text.matchAll(/\bsha(?:256|384|512)-([\w+/]+=*)/g)) found.add(hash!)
+    }
+    return found
   }
 
   run(cacheDir: string, progress: OnProgress): Promise<Results> {
@@ -296,10 +351,8 @@ class SiteFiles {
       const text = await this.#finishStyle(style, results.styles[index]!, results, added)
       styles.push(text)
       if (text === style.original) continue
-      for (const algorithm of ['sha256', 'sha384', 'sha512']) {
-        const hash = (content: string): string => createHash(algorithm).update(content).digest('base64')
-        hashes.push([hash(style.original), hash(text)])
-      }
+      const after = hashesOf(text)
+      hashes.push(...hashesOf(style.original).map((hash, at): [string, string] => [hash, after[at]!]))
       const sheet = this.#sheets[index]
       if (sheet) texts.set(sheet.name, text)
     }
@@ -317,6 +370,13 @@ class SiteFiles {
       fonts.set(this.#links.nameOf(idIn(link)), file ? file.length : 0)
     }
     const smaller = await this.#squeezeInPlace(results, added.all, texts, progress)
+    const replaced = new Map<string, string | Uint8Array>([...smaller, ...texts])
+    for (const [name, text] of this.#input.texts) {
+      if (!ANGULAR_WORKER.test(name)) continue
+      const updated = await updateWorker(name, text, this.files, { replaced, added: added.all })
+      if (updated === undefined) this.#strangeWorkers.push(name)
+      else if (updated !== text) texts.set(name, updated)
+    }
     return { added: added.all, smaller, texts, fonts }
   }
 
@@ -472,8 +532,30 @@ class SiteFiles {
         `Videos and sounds did not change, because that needs ffmpeg. Install it with: ${ffmpegHint()}`,
       )
     }
-    if ([...this.files].some((name) => baseName(name) === 'ngsw.json')) {
-      notes.push('The service worker of Angular knows the old files. Run "npx ngsw-config" again.')
+    if (hasAngularServer(this.#input.folder)) {
+      notes.push(
+        'A server creates the pages of this Angular app and knows its stylesheets, ' +
+          'so images, videos and sounds only got smaller under their own name.',
+      )
+    }
+    if (this.#checkedSheets.length > 0) {
+      const many = this.#checkedSheets.length > 1
+      notes.push(
+        `Scripts check ${list(this.#checkedSheets)} with a hash, so ${many ? 'these stylesheets stay as they are' : 'this stylesheet stays as it is'}.`,
+      )
+    }
+    if (this.#offlineImages.size > 0) {
+      const many = this.#offlineImages.size > 1
+      notes.push(
+        `A service worker keeps ${list([...this.#offlineImages].toSorted())} for visits without a network, ` +
+          `so ${many ? 'these images only get' : 'this image only gets'} smaller under ${many ? 'their' : 'its'} own name.`,
+      )
+    }
+    for (const name of this.#strangeWorkers) {
+      notes.push(
+        `The service worker of Angular may refuse the new files, because ${name} is not as expected. ` +
+          'Create it again with "npx ngsw-config", the folder of the website and your ngsw-config.json.',
+      )
     }
     return [...notes, ...this.#warnings]
   }
