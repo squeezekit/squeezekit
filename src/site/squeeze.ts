@@ -1,4 +1,3 @@
-import { createHash } from 'node:crypto'
 import { mkdtemp, readFile, rm, stat } from 'node:fs/promises'
 import path from 'node:path'
 import { count } from '@squeezekit/core'
@@ -22,6 +21,7 @@ import {
   readText,
 } from './folder.ts'
 import { Layout } from './layout.ts'
+import { hashesIn, hashesOf, replaceHashes } from './hashes.ts'
 import { NewFiles, stemOf } from './new-files.ts'
 import { PLACEHOLDER, SWAPPED, changeEarly, prepareCss, preparePage, type Page, type Style } from './page.ts'
 import { CACHED, CREATED, runPlugins, type Results } from './plugins.ts'
@@ -65,10 +65,6 @@ const idIn = (url: string): string => ID.exec(url)![1]!
 const baseName = (name: string): string => path.posix.basename(name)
 const list = (names: readonly string[]): string =>
   names.length > 3 ? `${names.slice(0, 2).join(', ')} and ${names.length - 2} more` : names.join(', ')
-
-/** The hashes of a text that `integrity` and a `Content-Security-Policy` can have. */
-const hashesOf = (text: string): string[] =>
-  ['sha256', 'sha384', 'sha512'].map((algorithm) => createHash(algorithm).update(text).digest('base64'))
 
 /** Replaces the matches of a pattern one after the other. */
 async function replaceEach(
@@ -314,7 +310,7 @@ class SiteFiles {
     const found = new Set<string>()
     for (const [name, text] of this.#input.texts) {
       if (PAGE.test(name) || SHEET.test(name)) continue
-      for (const [, hash] of text.matchAll(/\bsha(?:256|384|512)-([\w+/]+=*)/g)) found.add(hash!)
+      for (const hash of hashesIn(text)) found.add(hash)
     }
     return found
   }
@@ -336,6 +332,8 @@ class SiteFiles {
           .replace(/[^\s"']*link\/[\w.-]+?\.k([\da-f]{10})\.\w+/g, (_, id: string) => this.#links.nameOf(id))
         // One sentence in `notes()` says this for all of them.
         if (clean.startsWith('ffmpeg is missing')) return
+        // Only files that can change have a link. Others, such as SVG, keep a URL that leads nowhere from here.
+        if (/^page\.html:\d+ Image not found: /.test(clean)) return
         this.#warnings.add(/[.!?]$/.test(clean) ? clean : `${clean}.`)
       },
     })
@@ -345,21 +343,21 @@ class SiteFiles {
     const added = new NewFiles(this.#links, this.files)
     const texts = new Map<string, string>()
     /** Pages can name the hash of a stylesheet, and browsers then refuse all others. */
-    const hashes: [before: string, after: string][] = []
+    const hashes = new Map<string, string>()
     const styles: string[] = []
     for (const [index, style] of this.#styles.entries()) {
       const text = await this.#finishStyle(style, results.styles[index]!, results, added)
       styles.push(text)
       if (text === style.original) continue
       const after = hashesOf(text)
-      hashes.push(...hashesOf(style.original).map((hash, at): [string, string] => [hash, after[at]!]))
+      for (const [at, hash] of hashesOf(style.original).entries()) hashes.set(hash, after[at]!)
       const sheet = this.#sheets[index]
       if (sheet) texts.set(sheet.name, text)
     }
 
     const pages = await this.#finishPages(results, added, styles.slice(this.#sheets.length), progress)
     for (const [name, html] of pages) {
-      const text = hashes.reduce((all, [before, after]) => all.replaceAll(before, after), html)
+      const text = replaceHashes(html, hashes)
       if (text !== this.#input.texts.get(name)) texts.set(name, text)
     }
 

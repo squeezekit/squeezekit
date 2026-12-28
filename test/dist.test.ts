@@ -198,6 +198,55 @@ describe('a page without a framework', () => {
     expect(site.text('index.html')).toContain(hash(changed))
   })
 
+  it('finds hashes that a template has written in another way', async () => {
+    // Its hash has two of each. Hugo writes a plus as `&#43;`, and other tools write `/` and `=` in such a way.
+    const css = 'h1{background:url(a.png)}h4{order:57}'
+    const hash = (text: string): string => createHash('sha256').update(text).digest('base64')
+    const forms = [
+      hash(css).replaceAll('+', '&#43;'),
+      hash(css).replaceAll('+', '&#x2B;').replaceAll('/', '&#x2F;').replaceAll('=', '&#61;'),
+      hash(css).replaceAll('+', '&plus;').replaceAll('/', '&sol;').replaceAll('=', '&equals;'),
+    ]
+    const page = (text: string): string =>
+      html('', `<link rel="stylesheet" href="x.css" integrity="sha256-${text}">`)
+    const site = await squeezed({
+      'index.html': html(''),
+      ...Object.fromEntries(forms.map((text, i) => [`${i}.html`, page(text)])),
+      'policy.html': html(
+        '',
+        `<meta http-equiv="Content-Security-Policy" content="style-src &#39;sha256-${forms[0]}&#39;"><style>${css}</style>`,
+      ),
+      'x.css': css,
+      'a.png': photo,
+    })
+    const changed = hash(site.text('x.css'))
+    expect(changed).not.toBe(hash(css))
+    for (const i of forms.keys()) expect(site.text(`${i}.html`)).toBe(page(changed))
+    expect(site.text('policy.html')).toContain(`style-src &#39;sha256-${changed}&#39;"`)
+    // A script would refuse a changed stylesheet, so it stays.
+    for (const text of [hash(css).replaceAll('+', '\\u002b'), hash(css).replaceAll('/', '\\/')]) {
+      const files = {
+        'index.html': html(''),
+        'x.css': css,
+        'app.js': `load("sha256-${text}")`,
+        'a.png': photo,
+      }
+      expect((await squeezed(files)).text('x.css')).toBe(css)
+    }
+  })
+
+  it('does not complain about files that stay as they are', async () => {
+    const site = await squeezed({
+      'index.html': html(''),
+      'blog/index.html': html('<img src="../a.png" alt=""><img src="../b.svg" alt="">'),
+      'a.png': photo,
+      'b.svg': '<svg/>',
+    })
+    expect(site.text('blog/index.html')).toContain('src="../a.sq-1000w.webp"')
+    expect(site.text('blog/index.html')).toContain('src="../b.svg"')
+    expect(site.result.notes).toEqual([])
+  })
+
   it('follows the base of a page', async () => {
     const site = await squeezed({
       'blog/index.html': html('<img src="a.png" alt="">', '<base href="/img/">'),

@@ -251,7 +251,7 @@ Some frameworks send finished HTML and then take over the page in the browser. T
 
 When you go to another page without a full load, React and Svelte load the original file, because its name is in their scripts.
 
-We tried `dist` with real projects of Angular 22, Docusaurus 3 and Gatsby 5, and compared their pages in a browser before and after. We also tried it with Astro 7, Eleventy, Next.js 16, Nuxt 4 and SvelteKit 3. The others in this table are only recognized by their HTML.
+We tried `dist` with real projects of Angular 22, Docusaurus 3, Gatsby 5 and Hugo 0.173, and compared their pages in a browser before and after. We also tried it with Astro 7, Eleventy, Next.js 16, Nuxt 4 and SvelteKit 3. The others in this table are only recognized by their HTML.
 
 These need more than the folder with the website:
 
@@ -281,9 +281,7 @@ With `--browser`, your browser can also contact its maker, like each time that y
 
 ## Roadmap
 
-Ideas for the next versions. They have no dates yet, and the order can change. If you need one of them, or something else, please [open an issue](https://github.com/squeezekit/squeezekit/issues).
-
-- **A test with a real Hugo project.** `dist` should treat it like the other tools for plain HTML, but we have not tried it. [Here is what we tried](#frameworks).
+Everything that was planned here is done. If you need something else, please [open an issue](https://github.com/squeezekit/squeezekit/issues).
 
 ## Contributing
 

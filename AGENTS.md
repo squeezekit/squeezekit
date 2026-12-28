@@ -52,6 +52,7 @@ Run `npm run check` and `npm test` before you say that something is done. Tests 
 | `page.ts`      | Finds what can change in a page, and which framework takes it over    |
 | `layout.ts`    | Finds out whether CSS allows a `<picture>` around an image            |
 | `plugins.ts`   | Runs the Vite plugins on the site                                     |
+| `hashes.ts`    | Finds and replaces the hashes of stylesheets                          |
 | `worker.ts`    | Recognizes service workers, and updates the list of Angular           |
 | `new-files.ts` | Names new files                                                       |
 | `write.ts`     | Writes the changes, also to compressed copies                         |
@@ -84,6 +85,7 @@ Run `npm run check` and `npm test` before you say that something is done. Tests 
 - Many servers send every WebM file as a video, also when it only has sound. `<audio>` decides.
 - React and Svelte keep a `src` that is different from what they expect, but not another element. Vue writes the original `src` again, so the visitor would load both files. Angular also writes the original back, for a fixed and for a computed `src`. We tried this with Next.js 16, Gatsby 5, Docusaurus 3, Nuxt 4, SvelteKit 3, Angular 22 and Astro 7 in a browser. The other frameworks are only recognized by their marks in the HTML.
 - React preloads images again by the name in its data: `:HL["/a.png","image"]`. Those have to keep their name. `next/image` does the same with images that are not lazy, and React with all fonts.
+- Templates of Go, which Hugo uses, write a plus as `&#43;` in HTML and as `\u002b` in scripts, also in the hash of `integrity`. When `dist` misses it, browsers block the stylesheet and the page has no design. `hashes.ts` knows these forms, so do not search for a hash as plain text.
 - The hash in the name of a stylesheet does not change when `dist` changes its content. Browsers can keep the old one for a year, so images keep stable names, and `@font-face` keeps the original as its last source.
 - React does not look at `<style data-identity="gatsby-global-css">`, which is all CSS of a Gatsby site in the head of each page. When only the stylesheet file changes, visitors still load the original of every background and font. Other `<style>` elements in a React page belong to React.
 - The worker of Angular compares each file with the SHA-1 in `ngsw.json`. One wrong hash, and it stops to work offline and keeps returning visitors on the old version. `worker.ts` updates the list, and puts new files into the group of their original.
