@@ -66,6 +66,7 @@ export async function runPlugins({ root, cacheDir, site, styles, fonts, warn }: 
     ...squeezeImages({
       ...quiet,
       cacheDir: cacheOf('image'),
+      public: false,
       // The CSS of the site is finished, and may not be ready for these attributes.
       dimensions: false,
       favicon: false,
