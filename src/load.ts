@@ -15,10 +15,11 @@ export interface Loaded {
   charset: string
 }
 
-/** Fonts from Google and image services look at these, and send old formats to unknown programs. */
+/** Fonts from Google and image services look at this, and send old formats to unknown programs. */
+export const USER_AGENT =
+  'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/150.0.0.0 Safari/537.36 squeezekit'
 const HEADERS = {
-  'user-agent':
-    'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/150.0.0.0 Safari/537.36 squeezekit',
+  'user-agent': USER_AGENT,
   accept:
     'text/html,application/xhtml+xml,image/avif,image/webp,image/svg+xml,image/*,text/css,font/woff2,*/*;q=0.8',
   'accept-language': 'en',
@@ -34,7 +35,8 @@ const DECODERS: Record<string, (data: Buffer) => Promise<Buffer>> = {
 }
 
 const MOST_REDIRECTS = 10
-const SECONDS = 30
+/** For one file here, and for a page in a browser. */
+export const SECONDS = 30
 /** Larger files are not loaded. */
 export const LARGEST = 200e6
 
@@ -47,10 +49,19 @@ export class LoadError extends Error {
   override name = 'LoadError'
   /** The answer of the server, when there was one that is not a file. */
   readonly status: number | undefined
-  constructor(message: string, status?: number) {
+  /** What arrived before it failed. */
+  readonly bytes: number
+  constructor(message: string, status?: number, bytes = 0) {
     super(message)
     this.status = status
+    this.bytes = bytes
   }
+}
+
+/** The error for an answer that is not a file. */
+export function answered(url: string, status: number): LoadError {
+  const hint = status === 403 || status === 429 ? '. The site may block programs' : ''
+  return new LoadError(`${url} answered with ${status}${hint}`, status)
 }
 
 /** Lets Node.js finish as soon as everything is loaded. */
@@ -66,15 +77,15 @@ function request(url: URL): Promise<{ response: http.IncomingMessage; data: Buff
   return new Promise((resolve, reject) => {
     const signal = AbortSignal.timeout(SECONDS * 1000)
     const get = protocol === 'https:' ? https.get : http.get
+    let size = 0
     const fail = (error: NodeJS.ErrnoException): void => {
       const reason = signal.aborted
         ? `there was no answer in ${SECONDS} seconds`
         : error.message || error.code
-      reject(new LoadError(`${url.href} could not be loaded: ${reason}`))
+      reject(new LoadError(`${url.href} could not be loaded: ${reason}`, undefined, size))
     }
     const call = get(url, { agent: agents[protocol], headers: HEADERS, signal }, (response) => {
       const chunks: Buffer[] = []
-      let size = 0
       response.on('data', (chunk: Buffer) => {
         size += chunk.length
         if (size > LARGEST) call.destroy(new Error('it is larger than 200 MB'))
@@ -97,10 +108,7 @@ export async function load(address: string): Promise<Loaded> {
       url = new URL(headers.location, url)
       continue
     }
-    if (statusCode !== 200) {
-      const hint = statusCode === 403 || statusCode === 429 ? '. The site may block programs' : ''
-      throw new LoadError(`${url.href} answered with ${statusCode}${hint}`, statusCode)
-    }
+    if (statusCode !== 200) throw answered(url.href, statusCode)
     const encoding = headers['content-encoding']?.trim().toLowerCase() ?? ''
     const decode = DECODERS[encoding]
     if (encoding && encoding !== 'identity' && !decode) {

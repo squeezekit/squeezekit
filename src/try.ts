@@ -34,7 +34,8 @@ export function widthFor(natural: number, shown: number | undefined): number {
   return Math.min(largest, WIDTHS.find((width) => width >= wanted) ?? largest)
 }
 
-export async function tryImage(input: Buffer, shown: number | undefined): Promise<Tried> {
+/** `whole` images keep their size, because a script draws them and counts on it. */
+export async function tryImage(input: Buffer, shown: number | undefined, whole = false): Promise<Tried> {
   const same = (about: string): Tried => ({ bytes: input.length, about })
   if (input.length < SMALLEST_IMAGE) return same('small enough')
   const info = await inspectTexture(input)
@@ -48,7 +49,7 @@ export async function tryImage(input: Buffer, shown: number | undefined): Promis
   const { orientation = 1 } = await sharp(input, { limitInputPixels: false }).metadata()
   // A photo from a phone can lie on its side.
   const [natural, height] = orientation > 4 ? [info.height, info.width] : [info.width, info.height]
-  const width = widthFor(natural, shown)
+  const width = whole ? natural : widthFor(natural, shown)
   // Only a smaller size makes sense, because the same format again loses details for almost nothing.
   if (info.format === 'avif' && width === natural)
     return same(`${title}, ${natural}x${height}, already small`)

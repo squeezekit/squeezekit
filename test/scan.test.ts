@@ -5,8 +5,9 @@ import { promisify, stripVTControlCharacters } from 'node:util'
 import { gzipSync } from 'node:zlib'
 import sharp from 'sharp'
 import { afterEach, describe, expect, it } from 'vite-plus/test'
+import { checkBudget, readBudget, type Limits } from '../src/budget.ts'
 import { load } from '../src/load.ts'
-import { print } from '../src/print.ts'
+import { print, printFits, printProblems } from '../src/print.ts'
 import { addressOf, scan, type Scan, type ScannedFile } from '../src/scan.ts'
 import { tryImage, widthFor } from '../src/try.ts'
 import { each } from '../src/work.ts'
@@ -183,7 +184,7 @@ describe('what it says', () => {
       expect.stringMatching(
         /^The server sends 1 text file without compression \(JavaScript\)\. Gzip makes it 9\d% smaller/,
       ),
-      'Scripts create this page, so the images that they show are not in these numbers.',
+      'Scripts create this page, so the images that they show are not in these numbers. Add "--browser" to measure them too.',
     ])
     const { notes } = await scanned({
       '/': html('<img src="/a.png"><img src="/b.png"><img src="/c.png"><img src="/d.png">'),
@@ -222,6 +223,136 @@ describe('what it says', () => {
     }
     const text = print({ url: 'https://a.test/', bytes: 9, after: 9, files: [file], notes: [] }, true)
     expect(text).toContain('x]0;title[2J')
+  })
+})
+
+describe('the budget', () => {
+  const file = (kind: ScannedFile['kind'], bytes: number, more: Partial<ScannedFile> = {}): ScannedFile => ({
+    url: `https://a.test/${kind}-${bytes}`,
+    kind,
+    bytes,
+    after: bytes,
+    ...more,
+  })
+  const page = (files: ScannedFile[], limits: Limits, complete = true): Scan => {
+    const budget = checkBudget(limits, files, complete)
+    return { url: 'https://a.test/', bytes: 0, after: 0, files, notes: [], budget }
+  }
+
+  it('reads limits like squeezeWeb()', () => {
+    expect(readBudget(['1MB'])).toEqual({ page: 1e6 })
+    expect(readBudget(['1.5 mb, scripts = 200kB', 'fonts=300'])).toEqual({
+      page: 15e5,
+      scripts: 2e5,
+      fonts: 300,
+    })
+    expect(readBudget(['page=1gb,styles=5B,images=1,media=2'])).toEqual({
+      page: 1e9,
+      styles: 5,
+      images: 1,
+      media: 2,
+    })
+    const names = 'page, scripts, styles, fonts, images and media'
+    for (const wrong of ['videos=1MB', '=1MB', 'Scripts=1MB', 'onExceed=fail'])
+      expect(() => readBudget([wrong])).toThrow(`It knows ${names}.`)
+    for (const wrong of ['', '0', '-1', '1 megabyte', 'scripts', 'scripts=', '1MB,', '1MiB'])
+      expect(() => readBudget([wrong])).toThrow('is not a size for "--budget". Use one such as "1MB"')
+    for (const twice of [['1MB,page=2MB'], ['fonts=1', 'fonts=1']])
+      expect(() => readBudget(twice)).toThrow(`Use one for each of ${names}.`)
+  })
+
+  it('compares what the server sends when the page opens', async () => {
+    const script = 'console.log("words that gzip makes smaller");'.repeat(100)
+    const files = {
+      '/': html('<img src="a.png"><img src="b.png" loading="lazy"><script src="/app.js"></script>'),
+      '/app.js': script,
+      '/a.png': photo,
+      '/b.png': photo,
+    }
+    const { url } = await start(files)
+    const { bytes } = await scan(url)
+    expect(bytes).toBeLessThan(photo.length + 1000)
+    const limits = { page: bytes, scripts: gzipSync(script).length, images: photo.length }
+    expect((await scan(url, undefined, limits)).budget).toEqual({ limits, complete: true, problems: [] })
+    const less = { page: bytes - 1, scripts: limits.scripts - 1, images: limits.images - 1 }
+    const { budget, after } = await scan(url, undefined, less)
+    expect(budget!.problems).toMatchObject([
+      { limit: 'page', most: bytes - 1, bytes, after },
+      { limit: 'scripts', bytes: limits.scripts, largest: [{ url: `${url}/app.js`, bytes: limits.scripts }] },
+      { limit: 'images', bytes: photo.length, largest: [{ url: `${url}/a.png`, bytes: photo.length }] },
+    ])
+  })
+
+  it('names the three largest files, and what SqueezeKit could do', () => {
+    const files = [
+      file('html', 100),
+      file('videos', 6000, { after: 900, estimate: true }),
+      file('sounds', 3000, { after: 90 }),
+      file('others', 8000),
+      file('fonts', 5000, { after: 400 }),
+    ]
+    const problems = printProblems([
+      page(files, { page: 12_000, media: 1000, fonts: 100 }),
+      page([file('images', 2000, { after: 500 })], { images: 500 }),
+    ])
+    expect(problems).toBe(
+      `
+The website does not fit into its budget:
+  https://a.test/ loads 22.1 kB, and the budget is 12.0 kB. Largest: /others-8000 (8.0 kB), /videos-6000 (6.0 kB), /fonts-5000 (5.0 kB). With SqueezeKit, it would be ~9.5 kB and should fit
+  https://a.test/ loads 5.0 kB of fonts, and the budget is 100 B. Largest: /fonts-5000 (5.0 kB)
+  https://a.test/ loads 9.0 kB of media, and the budget is 1.0 kB. Largest: /videos-6000 (6.0 kB), /sounds-3000 (3.0 kB). With SqueezeKit, it would be ~990 B and should fit
+  https://a.test/ loads 2.0 kB of images, and the budget is 500 B. Largest: /images-2000 (2.0 kB). With SqueezeKit, it would be 500 B and fit
+`,
+    )
+    const fits = page(files, { page: 1e6 })
+    expect([printProblems([fits]), printFits([fits])]).toEqual(['', '\nThe page fits into the budget.\n'])
+  })
+
+  it('does not claim more than it knows', async () => {
+    const { url } = await start({
+      '/': html('<img src="/a.png">'),
+      '/later': html('<img src="/gone.png" loading="lazy">'),
+      '/gone': html('<img src="/gone.png">'),
+      '/style': html('', '<link rel="stylesheet" href="/gone.css">'),
+      '/app': '<!doctype html><div id="root"></div><script type="module" src="/a.js"></script>',
+      '/a.js': 'start()',
+      '/a.png': photo,
+    })
+    const complete = async (at: string): Promise<boolean | undefined> =>
+      (await scan(url + at, undefined, { page: 1e6 })).budget?.complete
+    expect(await Promise.all(['/', '/later', '/gone', '/style', '/app'].map(complete))).toEqual([
+      true,
+      true,
+      false,
+      false,
+      false,
+    ])
+    const known = page([file('images', 2000, { after: 500 })], { page: 1000 })
+    const unsure = page([file('images', 2000, { after: 500 })], { page: 1000 }, false)
+    expect(printProblems([known])).toMatch(/ loads 2\.0 kB, .* it would be 500 B and fit\n$/)
+    expect(printProblems([unsure])).toMatch(
+      / loads at least 2\.0 kB, .* it would be 500 B and fit, as far as the scan knows\n$/,
+    )
+    expect(printFits([page([], { page: 1 }), page([], { page: 1 }, false)])).toBe(
+      '\nAll pages fit into the budget, as far as the scan knows.\n',
+    )
+  })
+
+  it('counts what came of a file that never ends', async () => {
+    const { url } = await start({
+      '/': html('<video autoplay muted src="/a.mp4"></video>'),
+      '/a.mp4': (_, response) => {
+        response.writeHead(200, { 'content-type': 'video/mp4', 'content-length': 9e6 })
+        response.write(Buffer.alloc(50_000), () => response.destroy())
+      },
+    })
+    const result = await scan(url, undefined, { media: 40_000 })
+    expect(result.notes).toEqual([expect.stringContaining('/a.mp4 could not be loaded')])
+    expect(result.budget).toMatchObject({
+      complete: false,
+      problems: [{ limit: 'media', bytes: 50_000, after: 50_000 }],
+    })
+    expect(paths(result.files)).toEqual(['/'])
   })
 })
 
@@ -278,6 +409,63 @@ describe('the command', () => {
     expect((JSON.parse(stdout) as Scan[]).map((one) => one.url)).toEqual([`${url}/`, `${url}/b`])
   })
 
+  it('fails when a page is over the budget, after it has scanned all of them', async () => {
+    const { url } = await start({ '/': html('<img src="/a.png">'), '/b': html(''), '/a.png': photo })
+    const over = await run('scan', url, `${url}/b`, '--budget', '100kB', '--budget', 'images=1MB')
+    expect(over.code).toBe(1)
+    expect(over.stdout).toContain(`\n${url}/b\n`)
+    expect(over.stdout).not.toContain('budget')
+    expect(over.stderr).toMatch(/^\nThe website does not fit into its budget:\n {2}http.* loads [^\n]+\n$/)
+    expect(over.stderr).toContain(`  ${url}/ loads `)
+    const fits = await run('scan', url, `${url}/b`, '--budget', '5MB,scripts=1kB')
+    expect(fits).toMatchObject({ code: 0, stderr: '' })
+    expect(fits.stdout).toMatch(/\n\nAll pages fit into the budget\.\n$/)
+  })
+
+  it('adds the budget to the JSON only when there is one', async () => {
+    const { url } = await start({ '/': html('<img src="/a.png">'), '/a.png': photo })
+    const [plain, fits, over] = await Promise.all([
+      run('scan', url, '--json'),
+      run('scan', url, '--json', '--budget', '5MB'),
+      run('scan', url, '--json', '--budget', 'images=1kB'),
+    ])
+    const [before, good, bad] = [plain, fits, over].map(({ stdout }) => (JSON.parse(stdout) as Scan[])[0])
+    expect([plain.code, fits.code, over.code]).toEqual([0, 0, 1])
+    expect([plain.stderr, fits.stderr]).toEqual(['', ''])
+    expect(over.stderr).toContain('does not fit into its budget')
+    expect(Object.keys(before!)).toEqual(['url', 'bytes', 'after', 'files', 'notes'])
+    expect(good).toEqual({ ...before, budget: { limits: { page: 5e6 }, complete: true, problems: [] } })
+    const { bytes, after } = at(before!, '/a.png')
+    const largest = [{ url: `${url}/a.png`, bytes }]
+    expect(bad).toEqual({
+      ...before,
+      budget: {
+        limits: { images: 1000 },
+        complete: true,
+        problems: [{ limit: 'images', most: 1000, bytes, after, largest }],
+      },
+    })
+  })
+
+  it('explains a wrong budget before it loads something', async () => {
+    const site = await start({ '/': html('') })
+    for (const [budget, message] of [
+      ['image=1MB', 'It knows page, scripts, styles, fonts, images and media.'],
+      ['1 megabyte', '"1 megabyte" is not a size'],
+      ['1MB,page=2MB', 'two limits for "page"'],
+    ] as const) {
+      const { code, stdout, stderr } = await run('scan', site.url, '--budget', budget)
+      expect([code, stdout]).toEqual([1, ''])
+      expect(stderr).toContain(message)
+      expect(stderr).toContain('squeezekit scan <address...>')
+    }
+    expect(site.requests).toEqual([])
+    expect(await run('dist', 'dist', '--budget', '1MB')).toMatchObject({
+      code: 1,
+      stderr: expect.stringContaining('"--budget" belongs to "scan".'),
+    })
+  })
+
   it('explains mistakes without a stack', async () => {
     const { url } = await start({})
     expect(await run('scan', url)).toMatchObject({ code: 1, stderr: `${url}/ answered with 404.\n` })
@@ -296,7 +484,18 @@ it('describes every option in the help and in the README', () => {
   const read = (file: string): string => readFileSync(path.join(import.meta.dirname, '..', file), 'utf8')
   const code = read('src/cli.ts')
   const options = Array.from(code.matchAll(/^ +'?([\w-]+)'?: \{ type: '/gm), ([, name]) => `--${name}`)
-  expect(options).toEqual(['--all', '--json', '--dry-run', '--cache-dir', '--help', '--version'])
+  expect(options).toEqual([
+    '--all',
+    '--json',
+    '--budget',
+    '--browser',
+    '--browser-path',
+    '--no-sandbox',
+    '--dry-run',
+    '--cache-dir',
+    '--help',
+    '--version',
+  ])
   for (const option of options) {
     expect(/const HELP = `([^`]*)`/.exec(code)![1]).toContain(option)
     expect(read('README.md')).toMatch(new RegExp(`\`${option}[ \`]`))

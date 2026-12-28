@@ -12,21 +12,35 @@ npm run check                              # formatting, lint and types
 npm run fix                                # fix formatting and lint
 npm run build                              # dist/, with tsdown
 node src/cli.ts scan example.com           # run it without a build
+node src/cli.ts scan example.com --browser
 node src/cli.ts dist folder --dry-run
 ```
 
-Run `npm run check` and `npm test` before you say that something is done.
+Run `npm run check` and `npm test` before you say that something is done. Tests of `--browser` need Chrome, Edge, Chromium or Brave, and are skipped without one.
 
 ## Code
 
-| File           | Task                                                                   |
-| -------------- | ---------------------------------------------------------------------- |
-| `src/cli.ts`   | Entry. Reads the options and prints errors                             |
-| `src/scan.ts`  | Finds what a page loads, and measures each file                        |
-| `src/load.ts`  | Loads a file like a browser, and counts the bytes that the server sent |
-| `src/try.ts`   | Makes one file smaller, with the normal options of the plugins         |
-| `src/print.ts` | The report for people                                                  |
-| `src/work.ts`  | The limit on parallel work                                             |
+| File            | Task                                                                   |
+| --------------- | ---------------------------------------------------------------------- |
+| `src/cli.ts`    | Entry. Reads the options and prints errors                             |
+| `src/scan.ts`   | Measures the files of a page                                           |
+| `src/files.ts`  | What a file is, and what both ways to find files give to `scan.ts`     |
+| `src/read.ts`   | Finds the files of a page in its HTML and CSS                          |
+| `src/budget.ts` | Reads the limits of `--budget`, and compares a page with them          |
+| `src/load.ts`   | Loads a file like a browser, and counts the bytes that the server sent |
+| `src/try.ts`    | Makes one file smaller, with the normal options of the plugins         |
+| `src/print.ts`  | The report for people                                                  |
+| `src/work.ts`   | The limit on parallel work                                             |
+
+`--browser` is in `src/browser/`. It is the other way to find files, and replaces `read.ts`:
+
+| File          | Task                                                                        |
+| ------------- | --------------------------------------------------------------------------- |
+| `open.ts`     | The steps: open the page, wait, scroll, and put the files together          |
+| `find.ts`     | Finds a browser                                                             |
+| `devtools.ts` | Starts the browser, talks to it, and removes everything at the end          |
+| `log.ts`      | Turns what the browser says about its requests into files. Needs no browser |
+| `page.ts`     | The code that runs inside of the page                                       |
 
 `dist` is in `src/site/`:
 
@@ -52,6 +66,9 @@ Run `npm run check` and `npm test` before you say that something is done.
 - `scan` never changes a file of the user, and never sends anything to a server except normal requests for the files of the page.
 - Do not get around the protection of a site. Say what is missing.
 - Say in the report what the numbers do not contain.
+- The budget of `scan` has the names, sizes and words of the one of `squeezeWeb()`. When one of them changes, change the other too.
+- Without `--browser`, a browser never starts. With it, the same code measures the files, and a page without scripts gets nearly the same result. `README.md` explains every difference.
+- Never use the profile of the user, show a window, play a sound or add `--no-sandbox` without the option.
 - `dist` has no code of its own that encodes or rewrites something. The plugins do that, so that a site gets the same with and without Vite.
 - `dist` must not change how a page looks or works. When that is not sure, leave the element and say so.
 - `dist` never deletes a file, and writes nothing before everything is ready.
@@ -70,6 +87,17 @@ Run `npm run check` and `npm test` before you say that something is done.
 - An `<img>` without a width is as wide as its file. With `srcset`, `sizes` decides about this, and `sizes="auto"` needs both dimensions. That is why `page.ts` adds `sizes` in these cases.
 - The plugins see all files as `/link/<name>.k<id><extension>`. The `id` is made from the path, so that the cache works in the next build. `Links.replace()` puts the original URL back.
 - A Vite build runs in the background, but only with an empty script. `plugins.ts` calls the hooks for HTML and CSS itself. Rolldown warns when plugins need long, which is normal here, so `bundlerTimings` is off.
+- The browser and the scan talk through a pipe. A port would let every program on the computer control the browser. The browser also ends when the pipe closes, which helps when somebody kills the scan.
+- Edge signs in with the Microsoft account of the computer, also in a new profile. `--disable-features=msImplicitSignin` stops that. Look at `--log-net-log` when you change the flags.
+- A stopped browser leaves a second folder behind, next to its profile. `socketFolderOf()` finds it.
+- Without `Browser.setDownloadBehavior`, a page can put files into the folder for downloads, also without a window.
+- A paused worker does not answer before `Runtime.runIfWaitingForDebugger`. Waiting for the answer to `Network.enable` first stops a service worker forever.
+- A request can start in the session of the page and end in the one of a frame or a worker, with the same id. Bodies are only in the session where it ends.
+- `encodedDataLength` contains the headers, and `dataReceived` says 0 for HTML. `encodedBodyLength` is right, but Chrome 151 does not have it yet, and it is 0 for the script of a service worker.
+- Browsers load a video in parts that overlap. They load the start of videos that nobody plays, and how much depends on the connection. So a video counts in full or as "Later", and `load.ts` loads it once more.
+- The initiator of an image is often `parser`, also when a script has created it. Only the page itself says whether it shows an image.
+- `currentSrc` is empty for lazy images that have not started to load.
+- Pages can poll, stream and play forever. A new kind of request in `log.ts` needs a decision about `quiet()`.
 - Text from other programs and servers can contain codes for the terminal. `print()` removes them.
 
 ## Documentation

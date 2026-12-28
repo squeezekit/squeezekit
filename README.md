@@ -9,18 +9,22 @@ Makes websites lighter, whatever tool has built them.
 
 _Part of [SqueezeKit](https://github.com/squeezekit), a family of Vite plugins that make websites lighter. If you use Vite, [`squeezeWeb()`](https://github.com/squeezekit/vite-plugin-squeeze) does more than this command, because it sees your source code._
 
-It needs Node.js 26 or later. Videos and sounds also need [ffmpeg](https://ffmpeg.org).
+It needs Node.js 26 or later. Videos and sounds also need [ffmpeg](https://ffmpeg.org). Pages that scripts create need [a browser](#pages-that-scripts-create) that you probably have.
 
 ## Options
 
-| Option               | What it does                                       |
-| -------------------- | -------------------------------------------------- |
-| `--all`              | Lists every file, and not only the largest savings |
-| `--json`             | Prints the result as JSON, for your own scripts    |
-| `--dry-run`          | Only shows what `dist` would do                    |
-| `--cache-dir <path>` | Where `dist` [keeps finished files](#cache)        |
-| `--help`             | Shows a short help                                 |
-| `--version`          | Shows the version                                  |
+| Option                  | What it does                                                         |
+| ----------------------- | -------------------------------------------------------------------- |
+| `--all`                 | Lists every file, and not only the largest savings                   |
+| `--json`                | Prints the result as JSON, for your own scripts                      |
+| `--budget <limit>`      | Lets `scan` fail when a page [loads too much](#budget)               |
+| `--browser`             | Lets `scan` [open the page in a browser](#pages-that-scripts-create) |
+| `--browser-path <path>` | Where the browser is, when `scan` should use another one             |
+| `--no-sandbox`          | Starts the browser [without its protection](#containers)             |
+| `--dry-run`             | Only shows what `dist` would do                                      |
+| `--cache-dir <path>`    | Where `dist` [keeps finished files](#cache)                          |
+| `--help`                | Shows a short help                                                   |
+| `--version`             | Shows the version                                                    |
 
 ## scan
 
@@ -64,7 +68,7 @@ A page that was built with and without `squeezeWeb()` showed how good the number
 
 ### What it does not see
 
-It reads HTML and CSS, but runs no scripts. This means:
+It reads HTML and CSS, but runs no scripts. [`--browser`](#pages-that-scripts-create) does, and knows most of this. Without it:
 
 - Images and files that scripts load are missing. For a page that scripts create, such as a React app without server rendering, the report says so.
 - Images with `loading="lazy"`, and videos and sounds without `autoplay`, count as "Later". A browser can load some of them right away.
@@ -72,6 +76,113 @@ It reads HTML and CSS, but runs no scripts. This means:
 - It looks at the names in CSS selectors, but not at where the elements are. Sometimes it counts a background or a weight of a font that the page does not show.
 
 Some servers block programs. The report then says how many files are missing. squeezekit does not try to get around that.
+
+### Pages that scripts create
+
+React apps without server rendering, sliders and games load their files with scripts. `--browser` opens the page in a real browser, and measures what it loads:
+
+```bash
+npx squeezekit scan localhost:4173 --browser
+```
+
+```
+http://localhost:4173/
+  What a new visitor downloads when the page opens, for a screen of 1440 x 900 with 2 pixels for each point
+  Opened in Edge 159, with everything that scripts load
+
+                 now    squeezed
+  Images     3.98 MB     94.8 kB  -98%  2 files
+  Fonts      46.8 kB     33.2 kB  -29%  1 file
+  Sounds     70.6 kB      7.6 kB  -89%  1 file
+  Scripts      249 B       249 B        1 file
+  Styles        75 B        75 B        1 file
+  HTML         145 B       145 B        1 file
+  Others        74 B        74 B        1 file
+  Total      4.10 MB    136.1 kB  -97%  8 files
+
+  Later      7.97 MB    189.7 kB  -98%  4 files that load later, such as after a scroll or a click
+```
+
+This is the start of the report for a small test page with images that are much too large. Without `--browser`, the images, the sound and the data would be missing.
+
+It uses Chrome, Edge, Chromium or Brave, whatever it finds first. squeezekit does not download a browser. To use another one, name it with `--browser-path` or the environment variable `SQUEEZEKIT_BROWSER`.
+
+You see no window and hear no sound. The browser gets an empty profile, which is removed at the end. It never sees your own profile, so you are not logged in anywhere.
+
+**How it works.** The page is finished when nothing new has loaded for 2 seconds. Videos, live connections and requests that repeat do not hold it up, and after 30 seconds the scan goes on in any case. These files count for the page. Then the scan scrolls down, one screen after the other, up to 40 screens. What loads now is in the line "Later".
+
+A page without scripts has nearly the same numbers with and without `--browser`. These are the differences:
+
+- Only what really loads counts. Backgrounds and weights of fonts that the page does not show are not in the numbers any more.
+- Pages in an `<iframe>`, `prefetch` links, workers, data and the icon of the tab count too, because a visitor downloads them.
+- Browsers load some images with `loading="lazy"` right away, when they are not far below the screen. Then they count for the page, and not as "Later".
+- Browsers also load small videos and sounds right away, before somebody plays them. Of larger ones, they load the start. Those stay in "Later", and the report says how large the start was.
+- An image that a script draws, for example in a game, keeps its size. The page does not say how wide it is.
+
+**What is still missing.** The scan does not click, log in or accept cookies. What only appears after that is not in the numbers, except for images with `loading="lazy"`, videos and sounds that are already in the page. Slides that a timer shows after some seconds can be missing too. Two scans can differ a little, for example because of ads.
+
+#### Containers
+
+Browsers protect your computer from the pages that they open. This sandbox does not work for the user root, which is common in containers. Use another user there. When that is not possible and you trust the page, add `--no-sandbox`. squeezekit never does that on its own.
+
+### Budget
+
+`--budget` sets how much a page may load. When a page loads more, the exit code is 1, and that stops a build on your server:
+
+```bash
+npx squeezekit scan example.com --budget 1MB
+```
+
+```
+The website does not fit into its budget:
+  https://example.com/ loads 2.65 MB, and the budget is 1.00 MB. Largest: /assets/hero.png (2.60 MB), /assets/text.woff2 (46.8 kB), / (454 B). With SqueezeKit, it would be 64.4 kB and fit
+```
+
+`--budget 1MB,scripts=200kB` also has a limit for one kind of file. You can use the option several times instead. Sizes are text such as `1MB` and `300kB`, or a number of bytes. The names are the same as in the [`budget` of `squeezeWeb()`](https://github.com/squeezekit/vite-plugin-squeeze/blob/main/docs/web.md#budget):
+
+| Name      | What counts                                                                               |
+| --------- | ----------------------------------------------------------------------------------------- |
+| `page`    | Everything together, with the HTML. A limit without a name is this one                    |
+| `scripts` | JavaScript that is in the HTML, also as `modulepreload`. With `--browser`, all JavaScript |
+| `styles`  | Stylesheets                                                                               |
+| `fonts`   | Fonts                                                                                     |
+| `images`  | Images in HTML and CSS. With `--browser`, all images                                      |
+| `media`   | Videos and sounds                                                                         |
+
+- Each page has to fit on its own. The command scans all of them before it fails.
+- What the server sends now counts, and not what SqueezeKit could make of it. Without compression, text counts in full.
+- Files in the line "Later" do not count. Files that scripts load only count with [`--browser`](#pages-that-scripts-create).
+- When a file does not load, or scripts create the page, nobody knows the whole size. A page then only fits "as far as the scan knows", and the exit code is still 0. `--browser` knows the size of pages that scripts create.
+- With `--json`, each page has a `budget` with its `limits` and `problems`. `complete` is `false` when something is missing in the numbers. The exit code is the same.
+
+This is a workflow for GitHub Actions. It builds a site with Vite, starts a server, waits for it and scans two pages:
+
+```yaml
+name: Page size
+
+on: pull_request
+
+permissions:
+  contents: read
+
+jobs:
+  budget:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - run: |
+          npx vite preview --port 4173 --strictPort &
+          curl --silent --output /dev/null --retry 30 --retry-delay 1 --retry-connrefused localhost:4173
+          npx squeezekit scan localhost:4173 localhost:4173/about/ --budget 1MB,scripts=200kB
+```
+
+With another tool, start its own server instead of `vite preview`. GitHub stops the server at the end of the job. ffmpeg is not necessary for a budget. The computers of GitHub have Chrome, so `--browser` works there too.
 
 ## dist
 
@@ -154,12 +265,12 @@ Finished files are kept in `node_modules/.cache/squeezekit/dist`, and in the cac
 
 Everything happens on your computer. `scan` only asks the servers that the page itself uses, and `dist` asks none.
 
+With `--browser`, your browser can also contact its maker, like each time that you open it. For example, Edge asks for its settings and sends statistics. The scan turns off what it can: updates, sync, and that Edge logs in with the account of your computer.
+
 ## Roadmap
 
 Ideas for the next versions. They have no dates yet, and the order can change. If you need one of them, or something else, please [open an issue](https://github.com/squeezekit/squeezekit/issues).
 
-- **A budget for `scan`.** Stop a build on your server when a page gets too large.
-- **Pages that scripts create.** Open them in a real browser, so that `scan` also finds what scripts load.
 - **Tests with real projects** of Hugo, Angular, Gatsby and Docusaurus. We tried `dist` with Astro, Eleventy, Next.js, Nuxt and SvelteKit so far.
 
 ## Contributing

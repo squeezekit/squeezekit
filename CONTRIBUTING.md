@@ -12,12 +12,12 @@ npm test
 npm run check
 ```
 
-| Command         | What it does                                                |
-| --------------- | ----------------------------------------------------------- |
-| `npm test`      | Runs all tests. They start a small server on your computer. |
-| `npm run check` | Checks formatting, lint rules and types.                    |
-| `npm run fix`   | Fixes formatting and simple lint problems.                  |
-| `npm run build` | Builds the package into `dist/`.                            |
+| Command         | What it does                                                                                |
+| --------------- | ------------------------------------------------------------------------------------------- |
+| `npm test`      | Runs all tests. They start a small server on your computer, and a browser without a window. |
+| `npm run check` | Checks formatting, lint rules and types.                                                    |
+| `npm run fix`   | Fixes formatting and simple lint problems.                                                  |
+| `npm run build` | Builds the package into `dist/`.                                                            |
 
 The project uses [Vite+](https://viteplus.dev) for tests, linting and formatting.
 

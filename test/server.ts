@@ -13,6 +13,7 @@ const TYPES: Record<string, string> = {
   '.woff2': 'font/woff2',
   '.mp4': 'video/mp4',
   '.wav': 'audio/wav',
+  '.json': 'application/json',
 }
 
 export type Files = Record<string, string | Buffer | RequestListener>
@@ -34,9 +35,20 @@ export async function serve(files: Files): Promise<Site> {
     if (file === undefined) return void response.writeHead(404).end()
     if (typeof file === 'function') return void file(request, response)
     const headers = { 'content-type': TYPES[path.extname(pathname) || '.html'] ?? '' }
+    // Browsers ask for videos and sounds in parts.
+    const [, from] = /^bytes=(\d+)-$/.exec(request.headers.range ?? '') ?? []
+    if (from !== undefined && typeof file !== 'string') {
+      const range = `bytes ${from}-${file.length - 1}/${file.length}`
+      return void response
+        .writeHead(206, { ...headers, 'content-range': range })
+        .end(file.subarray(Number(from)))
+    }
     if (typeof file !== 'string' || searchParams.has('plain'))
       return void response.writeHead(200, headers).end(file)
-    response.writeHead(200, { ...headers, 'content-encoding': 'gzip' }).end(gzipSync(file))
+    const body = gzipSync(file)
+    response
+      .writeHead(200, { ...headers, 'content-encoding': 'gzip', 'content-length': body.length })
+      .end(body)
   })
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
   return {

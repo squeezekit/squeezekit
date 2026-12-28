@@ -1,4 +1,5 @@
 import MagicString from 'magic-string'
+import { replaceUrls } from '@squeezekit/core'
 import { parse, type DefaultTreeAdapterTypes } from 'parse5'
 import { FONT, IMAGE, Links, MODEL, SOUND, VIDEO } from './folder.ts'
 import { attributeOf, isElement, type HtmlElement, type Layout } from './layout.ts'
@@ -62,10 +63,11 @@ const escapeAttribute = (value: string): string =>
 
 /** Replaces the URLs of images and fonts in CSS. */
 export function prepareCss(css: string, urls: Urls, { links, accepts }: Site): string {
-  return css.replace(/url\(\s*(?:"([^"]*)"|'([^']*)'|([^"')\s]+))\s*\)/gi, (text, ...groups: string[]) => {
-    const written = groups[0] ?? groups[1] ?? groups[2] ?? ''
-    const name = urls.locate(written)
-    return name && (IMAGE.test(name) || FONT.test(name)) && accepts(name) ? `url("${links.add(name)}")` : text
+  return replaceUrls(css, (url) => {
+    const name = urls.locate(url)
+    return name && (IMAGE.test(name) || FONT.test(name)) && accepts(name)
+      ? `url("${links.add(name)}")`
+      : undefined
   })
 }
 
