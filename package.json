@@ -1,6 +1,6 @@
 {
   "name": "squeezekit",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "Shows how much smaller a website can be, and makes finished websites smaller: images, fonts, videos, sounds and 3D models.",
   "keywords": [
     "avif",
@@ -44,12 +44,12 @@
     "prepack": "npm run build"
   },
   "dependencies": {
-    "@squeezekit/core": "^0.3.0",
-    "@squeezekit/vite-plugin-squeeze-3d": "^0.3.0",
-    "@squeezekit/vite-plugin-squeeze-audio": "^0.3.0",
-    "@squeezekit/vite-plugin-squeeze-fonts": "^0.3.0",
-    "@squeezekit/vite-plugin-squeeze-images": "^0.3.0",
-    "@squeezekit/vite-plugin-squeeze-video": "^0.3.0",
+    "@squeezekit/core": "^0.3.1",
+    "@squeezekit/vite-plugin-squeeze-3d": "^0.4.0",
+    "@squeezekit/vite-plugin-squeeze-audio": "^0.4.0",
+    "@squeezekit/vite-plugin-squeeze-fonts": "^0.4.0",
+    "@squeezekit/vite-plugin-squeeze-images": "^0.4.0",
+    "@squeezekit/vite-plugin-squeeze-video": "^0.4.0",
     "css-select": "^7.0.0",
     "magic-string": "^1.5.3",
     "parse5": "^8.1.1",

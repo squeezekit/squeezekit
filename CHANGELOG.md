@@ -2,7 +2,7 @@
 
 This project follows [Semantic Versioning](https://semver.org).
 
-## Unreleased
+## 0.4.0
 
 - `squeezekit scan` has a [budget](README.md#budget): `--budget 1MB,scripts=200kB` ends with the exit code 1 when a page loads more. This stops a build on your server when a page gets too large
 - `squeezekit scan --browser` opens [pages that scripts create](README.md#pages-that-scripts-create) in Chrome, Edge, Chromium or Brave, and measures what they really load. This is for React apps without server rendering, sliders and games. It needs a browser that is already installed
@@ -14,6 +14,7 @@ This project follows [Semantic Versioning](https://semver.org).
   - **Angular in a folder of the server:** `dist` understands `<base href="/docs/">` with relative URLs. Before, the CSS in such pages still named the original fonts and backgrounds
   - **Service workers of Workbox**, such as the one of Docusaurus: images that they keep for visits without a network keep their name. Fonts that only they name get smaller now
   - A stylesheet stays as it is when a script checks it with a hash
+- Fonts with emoji and colors get smaller, and `scan` shows how much. A page only loads the emoji that it shows
 - Transparent videos stay transparent and get smaller: VP9, and HEVC for Safari
 - `squeezekit scan` counts stylesheets with `media="print"` that a script turns on for the screen, as Angular writes them. It also finds fonts in minified CSS such as `font:var(--size)var(--family)`
 - `squeezekit dist` no longer says "Image not found" for SVG files with a relative URL

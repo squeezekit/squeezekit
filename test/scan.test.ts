@@ -478,7 +478,8 @@ describe('the command', () => {
       stderr: expect.stringContaining("'--nope'"),
     })
     expect((await run('--help')).stdout).toContain('squeezekit scan <address...>')
-    expect((await run('--version')).stdout).toBe('0.3.0\n')
+    const { version } = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'))
+    expect((await run('--version')).stdout).toBe(`${version}\n`)
   })
 })
 
